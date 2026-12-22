@@ -13,14 +13,14 @@ const BUTTON_ID = "pf1-manual-rolls-toggle";
 const FILTER_ID = "pf1-manual-rolls-filter";
 
 export function registerToggle() {
-  Hooks.on("renderChatInput", (_app, elements) => inject(elements["#chat-controls"], elements["#roll-privacy"]));
+  Hooks.on("renderChatInput", (_app, elements) => inject(elements["#chat-controls"], elements["#message-modes"]));
   // The controls may already be in place by the time `ready` fires.
-  Hooks.once("ready", () => inject(document.getElementById("chat-controls"), document.getElementById("roll-privacy")));
+  Hooks.once("ready", () => inject(document.getElementById("chat-controls"), document.getElementById("message-modes")));
   onSettingsChange(refresh);
 }
 
-function inject(controls, privacy) {
-  if (!controls || !privacy) return;
+function inject(controls, modes) {
+  if (!controls || !modes) return;
   let button = document.getElementById(BUTTON_ID);
   if (!button) {
     button = document.createElement("button");
@@ -34,7 +34,7 @@ function inject(controls, privacy) {
       openFilter(button);
     });
   }
-  if (button.previousElementSibling !== privacy) privacy.after(button);
+  if (button.previousElementSibling !== modes) modes.after(button);
   refresh();
 }
 

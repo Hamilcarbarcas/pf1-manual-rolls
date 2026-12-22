@@ -7,7 +7,7 @@
  */
 
 import { MODULE_ID } from "./const.mjs";
-import { collectDice, dieIcon, isManual, isThrowaway, keepOf } from "./decide.mjs";
+import { collectDice, diceRow, isManual, isThrowaway } from "./decide.mjs";
 import { promptWindow } from "./prompt-window.mjs";
 import { contextFor, currentContext, termLabel } from "./context.mjs";
 import { keysFor, slotKeys } from "./slots.mjs";
@@ -133,10 +133,11 @@ export class ManualRollResolver extends RollResolver {
 
   /**
    * Preview faces: the attack's dice roll their maximum so the preview always threatens and
-   * reaches the confirmation and crit damage (§6.2); everything else rolls 1, which never explodes.
+   * reaches the confirmation and crit damage (§6.2); everything else rolls its minimum, which never
+   * explodes.
    */
   #fillPreview(terms) {
-    const face = (term) => (this.context.kind === "attack" ? term.faces : 1);
+    const face = (term) => (this.context.kind === "attack" ? term.maxResult : term.minResult);
     for (const term of terms) {
       term._id ??= foundry.utils.randomID();
       while (term.results.length < Math.abs(term.number)) term.results.push({ result: face(term), active: true });
@@ -207,12 +208,8 @@ export class ManualRollResolver extends RollResolver {
     const rows = terms.map((term) => ({
       label: termLabel(term, this.context),
       kind: this.context.kind,
-      faces: term.faces,
-      denomination: `d${term.faces}`,
-      icon: dieIcon(term),
+      ...diceRow(term),
       count: count(term),
-      keep: keepOf(term),
-      randomFace: () => term.randomFace(),
       extra,
     }));
     return Promise.all(promptWindow().request(this.#key, this.context.title, rows));
@@ -263,7 +260,7 @@ export function registerResolver() {
       const resolver = this.resolver;
       if (!resolver) return reusedFace(this) ?? wrapped(options);
       if (!(resolver instanceof ManualRollResolver)) return wrapped(options);
-      if (resolver.preview) return 1;
+      if (resolver.preview) return this.minResult;
       if (!resolver.throwaway && resolver.isManualTerm(this) && isManual(this, resolver.context)) {
         return resolver.resolveResult(this, "manual", options);
       }

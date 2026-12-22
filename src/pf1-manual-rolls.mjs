@@ -4,12 +4,12 @@ import { registerResolver } from "./resolver.mjs";
 import { registerToggle } from "./toggle.mjs";
 import { registerContext } from "./context.mjs";
 import { registerDialogs } from "./dialogs.mjs";
-import { attackSession, copyActionUse, copyAttack, registerBatches } from "./batch.mjs";
+import { attackSession, registerBatches } from "./batch.mjs";
 import { expect, registerInitiative } from "./expect.mjs";
 import { diagnose, failedSteps, step } from "./diagnostics.mjs";
 
 Hooks.once("init", () => {
-  game.pf1ManualRolls = { isEnabled, setEnabled, expect, attackSession, copyActionUse, copyAttack, diagnose };
+  game.pf1ManualRolls = { isEnabled, setEnabled, expect, attackSession, diagnose };
   step("settings", registerSettings);
   step("keybindings", registerKeybindings);
 

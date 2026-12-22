@@ -4,8 +4,8 @@
 
 ## Requirements
 
-- Foundry VTT v13
-- Pathfinder 1e system v11
+- Foundry VTT v14
+- Pathfinder 1e system v12
 - [libWrapper](https://github.com/ruipin/fvtt-lib-wrapper)
 
 ## Contents
@@ -29,7 +29,7 @@ usual: same dialogs, same chat card, same bonuses.
 
 ## The toggle
 
-The die button in the chat bar, next to the roll-mode buttons, turns manual rolls on and off. It's
+The die button in the chat bar, next to the message-mode buttons, turns manual rolls on and off. It's
 highlighted while on, and your choice is remembered. Players only see it if they have core's
 **Make Manual Rolls** permission (Trusted Players by default).
 
@@ -101,8 +101,8 @@ then.
 ### Initiative and group saves
 
 Rolling initiative for several combatants at once (Roll All, Roll NPCs) asks for every d20 in one
-prompt, one row per combatant, after the initiative dialog. The initiative dialog's **Manual roll**
-box covers the whole batch.
+prompt, one row per combatant, when PF1 is set to skip its roll dialogs. With the dialogs on, PF1
+opens one per combatant, and each roll asks for its die after its own dialog.
 
 With [PF1 Roll Requests](https://github.com/Hamilcarbarcas/pf1-roll-requests), a card's **Roll All**
 and **Roll NPCs** do the same for saves and checks: one row per token, typed in once.
@@ -151,12 +151,13 @@ For modules that build attacks themselves instead of through PF1's own full atta
 ```js
 const session = game.pf1ManualRolls?.attackSession?.(); // null when the user can't roll manually
 if (session) {
-  // Same code that builds the attacks, run on a copy: nothing is rolled for real.
-  await session.preview("main:", actionUse, (copy) => buildAttacks(copy));
+  // Same code that builds the attacks, run on copies of the action's data: nothing is rolled for real.
+  await session.preview("main:", actionUse, () => buildAttacks(actionUse));
   await session.prompt();
   await session.run("main:", actionUse, () => buildAttacks(actionUse));
 } else await buildAttacks(actionUse);
 ```
 
-The prefix keeps each action's dice apart within one session. `copyAttack(atk)` copies an attack
-entry for the preview.
+The prefix keeps each action's dice apart within one session. During the preview,
+`actionUse.shared.rollData.pf1ManualRollsPreview` is true: code that spends or saves something on an
+attack roll should do nothing then.

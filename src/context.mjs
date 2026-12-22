@@ -1,7 +1,7 @@
 /**
  * Roll context: kind, group title, row label, per-roll manual choice. DESIGN.md §7.3.
  *
- * Two sources. Rolls stamped directly (pf1PreD20Roll, initiative) live in a WeakMap. Rolls made
+ * Two sources. Rolls stamped directly (`pf1.roll.d20.configure`) live in a WeakMap. Rolls made
  * inside an action use read the ambient stack pushed by the ActionUse/ChatAttack wrappers; the
  * stack is read once, when the resolver is constructed, which is synchronous with `evaluate`.
  */
@@ -16,11 +16,14 @@ const byRoll = new WeakMap();
 /** @type {object[]} */
 const ambient = [];
 
-/** Per-roll choice from the d20 dialog. */
-const choiceByRoll = new WeakMap();
-
 /** Per-action choice from the attack dialog, keyed by `actionUse.shared`. */
 const choiceByShared = new WeakMap();
+
+/** Slot name of each ChatAttack in its pass. @type {WeakMap<ChatAttack, string>} */
+const attackKeys = new WeakMap();
+
+/** The check dialog's checkbox, read back from its form data. */
+export const CHOICE_FIELD = "pf1ManualRoll";
 
 const SUBJECT_KINDS = {
   skill: "skill",
@@ -38,11 +41,12 @@ export function stampRoll(roll, ctx) {
   byRoll.set(roll, { ...byRoll.get(roll), ...ctx });
 }
 
-export const setRollChoice = (roll, value) => choiceByRoll.set(roll, value);
-export const getRollChoice = (roll) => choiceByRoll.get(roll);
 export const setSharedChoice = (shared, value) => choiceByShared.set(shared, value);
 export const getSharedChoice = (shared) => choiceByShared.get(shared);
 export const currentContext = () => ambient.at(-1) ?? null;
+
+/** Expectations of the open `CombatPF#rollInitiative` calls, innermost last. @type {Expectation[]} */
+export const initiativeCalls = [];
 
 /** Runs `fn` with `ctx` on the ambient stack. Removal is by identity, so interleaved calls are safe. */
 export async function withContext(ctx, fn) {
@@ -61,8 +65,6 @@ export async function withContext(ctx, fn) {
  */
 export function contextFor(roll) {
   const ctx = { ...ambient.at(-1), ...defined(byRoll.get(roll)) };
-  const choice = choiceByRoll.get(roll);
-  if (choice !== undefined) ctx.choice = choice;
 
   if (roll instanceof pf1.dice.DamageRoll) {
     ctx.kind = ctx.kind === "healing" ? "healing" : "damage";
@@ -77,7 +79,7 @@ export function contextFor(roll) {
   }
   // A roll made outside any known flow still has its flavor, e.g. critical-effects' confirmation button.
   const flavor = roll.options?.flavor;
-  if (!ctx.kind && flavor === game.i18n.localize("PF1.CriticalConfirmation")) ctx.kind = "confirmation";
+  if (!ctx.kind && flavor === game.i18n.localize("PF1.Critical.Confirm")) ctx.kind = "confirmation";
   if (!(roll instanceof pf1.dice.DamageRoll)) ctx.label ??= flavor || undefined;
   ctx.kind ??= "other";
   ctx.title ??= flavor || roll.formula;
@@ -88,7 +90,7 @@ export function contextFor(roll) {
 export function termLabel(term, ctx) {
   if (ctx.kind === "damage" || ctx.kind === "healing") {
     const what = term.flavor || damageTypeNames(ctx.damageTypes) || game.i18n.localize(
-      ctx.kind === "healing" ? "PF1.Healing" : "PF1.Damage"
+      ctx.kind === "healing" ? "PF1.Heal.Label" : "PF1.Damage.Label"
     );
     return ctx.critical ? game.i18n.format("MANUALROLLS.Label.Critical", { what }) : what;
   }
@@ -112,21 +114,49 @@ export function actorTitle(actionUse) {
   return [who, what].filter(Boolean).join(": ") || undefined;
 }
 
+/**
+ * A ChatAttack's name in the slot keys: its place in the pass. The preview and the real pass create
+ * their attacks in the same order. PF1's `attackCount` won't do: Manyshot's two arrows share one.
+ */
+function attackKeyOf(chatAttack, parent) {
+  let key = attackKeys.get(chatAttack);
+  if (!key) {
+    const counter = parent?.attackCounter;
+    key = `${parent?.slotPrefix ?? ""}a${counter ? counter.next++ : 0}`;
+    attackKeys.set(chatAttack, key);
+  }
+  return key;
+}
+
+/** Context of a d20Roll: skills, saves, ability checks, CL, concentration, BAB, initiative. */
+export function checkContext(roll, options) {
+  const [[key, value] = []] = Object.entries(options.subject ?? {});
+  const kind = key === "core" ? CORE_KINDS[value] : SUBJECT_KINDS[key];
+  const ctx = {
+    kind,
+    title: options.speaker?.alias || undefined,
+    label: roll.options?.flavor || options.flavor || undefined,
+    choice: options.formData?.[CHOICE_FIELD],
+    match: { token: options.speaker?.token ?? undefined, actor: options.speaker?.actor ?? undefined },
+  };
+  const expectation = kind === "initiative" ? initiativeCalls.at(-1) : null;
+  if (expectation) {
+    // The group is headed "Initiative", so its rows name the combatants.
+    ctx.label = ctx.title ?? ctx.label;
+    ctx.title = expectation.title;
+    ctx.expectation = expectation;
+    ctx.groupKey = expectation.groupKey;
+    ctx.match = { combatant: options.combatant?.id };
+  }
+  return ctx;
+}
+
 export function registerContext() {
-  // d20Roll: skills, saves, ability checks, CL, concentration, BAB. Fires right before evaluate.
-  Hooks.on("pf1PreD20Roll", (roll, options) => {
-    const [[key, value] = []] = Object.entries(options.subject ?? {});
-    const kind = key === "core" ? CORE_KINDS[value] : SUBJECT_KINDS[key];
-    stampRoll(roll, {
-      kind,
-      title: options.speaker?.alias || undefined,
-      label: roll.options?.flavor || options.flavor || undefined,
-      match: { token: options.speaker?.token ?? undefined, actor: options.speaker?.actor ?? undefined },
-    });
-  });
+  // Fires right before evaluate.
+  Hooks.on("pf1.roll.d20.configure", (roll, options) => stampRoll(roll, checkContext(roll, options)));
 
   // One rollDamage call = one pass; its parts are evaluated in order, one DamageRoll each (§6.2).
-  Hooks.on("pf1PreDamageRoll", (_action, _rollData, parts) => {
+  Hooks.on("pf1.action.damage.configure", (_action, _options, { parts }) => {
     const ctx = ambient.at(-1);
     if (!ctx?.slotBase || !Number.isInteger(ctx.passes)) return;
     ctx.pass = { index: ctx.passes++, parts, next: 0, rolls: [] };
@@ -134,20 +164,18 @@ export function registerContext() {
 
   libWrapper.register(
     MODULE_ID,
-    "pf1.actionUse.ChatAttack.prototype.addAttack",
+    "pf1.components.ChatAttack.prototype.addAttack",
     function (wrapped, options = {}) {
       const critical = options?.critical === true;
       count(critical ? "addAttack (confirmation)" : "addAttack");
       const parent = ambient.at(-1);
-      const attackIndex = this.rollData?.attackCount ?? 0;
-      const attackKey = `${parent?.slotPrefix ?? ""}a${attackIndex}`;
+      const attackKey = attackKeyOf(this, parent);
       const ctx = {
         ...parent,
         // Without an action batch, one of its own: a replacement roll still reuses faces (§6.5).
         batch: parent?.batch ?? new Batch(),
         kind: critical ? "confirmation" : "attack",
-        label: critical ? game.i18n.localize("PF1.CriticalConfirmation") : this.label || game.i18n.localize("PF1.Attack"),
-        attackIndex,
+        label: critical ? game.i18n.localize("PF1.Critical.Confirm") : this.label || game.i18n.localize("PF1.Attack.one"),
         attackKey,
         slotBase: `${attackKey}:${critical ? "confirm" : "attack"}`,
         passes: undefined,
@@ -160,17 +188,15 @@ export function registerContext() {
 
   libWrapper.register(
     MODULE_ID,
-    "pf1.actionUse.ChatAttack.prototype.addDamage",
+    "pf1.components.ChatAttack.prototype.addDamage",
     function (wrapped, options = {}) {
       count(options?.critical === true ? "addDamage (critical)" : "addDamage");
       const parent = ambient.at(-1);
-      const attackIndex = this.rollData?.attackCount ?? 0;
-      const attackKey = `${parent?.slotPrefix ?? ""}a${attackIndex}`;
+      const attackKey = attackKeyOf(this, parent);
       const ctx = {
         ...parent,
         batch: parent?.batch ?? new Batch(),
         kind: this.isHealing ? "healing" : "damage",
-        attackIndex,
         attackKey,
         slotBase: `${attackKey}:${options?.critical === true ? "critDamage" : "damage"}`,
         passes: 0,

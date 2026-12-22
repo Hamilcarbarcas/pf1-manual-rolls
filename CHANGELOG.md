@@ -5,8 +5,10 @@ matching each release tag.
 
 ## [Unreleased]
 
+Requires Foundry v14 and PF1 v12.
+
 ### Added
-- **Manual Rolls toggle** in the chat bar, beside the roll-mode buttons. Click to turn manual rolls
+- **Manual Rolls toggle** in the chat bar, beside the message-mode buttons. Click to turn manual rolls
   on or off; the choice is saved. Right-click to choose which dice you roll by hand. Shown only to
   users with the Make Manual Rolls permission. Also on a keybinding (no default key).
 - **Prompt window** for physical dice: one row per die group with its icon, label and one box per
@@ -24,7 +26,7 @@ matching each release tag.
 - Re-rolled formulas (roll-bonuses Weapon Finesse and Agile, metamagic) reuse the dice already typed,
   and a confirmation that Critical Effects defers isn't asked for at attack time.
 - **Initiative in one prompt:** rolling initiative for several combatants asks for every d20 at once,
-  one row per combatant.
+  one row per combatant, when PF1 skips its roll dialogs.
 - **API:** `game.pf1ManualRolls.expect(rolls, fn, { title })` asks for the dice of several rolls in
   one prompt before running them. PF1 Roll Requests uses it for Roll All and Roll NPCs.
 - **PF1 Sequential Attacks:** Roll Next Attack asks for the attack's dice in one prompt; Roll All

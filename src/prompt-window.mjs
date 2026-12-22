@@ -14,6 +14,8 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
  * @property {string} label
  * @property {string} kind          One of KINDS.
  * @property {number} faces
+ * @property {number} min           Lowest and highest face the die can show.
+ * @property {number} max
  * @property {string} denomination  Shown as the placeholder ("d20").
  * @property {string} icon          Die icon HTML.
  * @property {number} count         Inputs to show.
@@ -153,7 +155,7 @@ class PromptWindow extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!row) return;
     row.values[Number(input.dataset.index)] = input.value;
     this.#refresh(input.closest("[data-group-id]"), group);
-    if (isComplete(input.value, row.faces)) this.#focusNext(input);
+    if (isComplete(input.value, row)) this.#focusNext(input);
   }
 
   #onKeyDown(event) {
@@ -208,7 +210,7 @@ class PromptWindow extends HandlebarsApplicationMixin(ApplicationV2) {
         faces.set(row, null);
         continue;
       }
-      const values = row.values.map((text) => parseFace(text, row.faces));
+      const values = row.values.map((text) => parseFace(text, row));
       values.forEach((value, index) => {
         if (!Number.isNaN(value) || force || firstInvalid) return;
         firstInvalid = this.element?.querySelector(`input[name="${row.id}.${index}"]`) ?? null;
@@ -254,7 +256,7 @@ function isDimmed(group, row) {
   if (!row.conditional) return false;
   const d20 = group.rows.find((r) => r.ref === row.conditional.ref);
   if (!d20) return false;
-  const values = d20.values.map((text) => parseFace(text, d20.faces));
+  const values = d20.values.map((text) => parseFace(text, d20));
   if (values.some((v) => v === null || Number.isNaN(v))) return true;
   const kept = keptIndices(d20);
   const total = values.reduce((sum, v, i) => (kept.size && !kept.has(i) ? sum : sum + v), 0);
@@ -265,7 +267,7 @@ function isDimmed(group, row) {
 function keptIndices(row) {
   if (!row.keep) return new Set();
   const entered = row.values
-    .map((text, index) => ({ value: parseFace(text, row.faces), index }))
+    .map((text, index) => ({ value: parseFace(text, row), index }))
     .filter(({ value }) => Number.isInteger(value));
   entered.sort((a, b) => (row.keep.mode === "high" ? b.value - a.value : a.value - b.value));
   return new Set(entered.slice(0, row.keep.n).map(({ index }) => index));
@@ -275,19 +277,20 @@ function keptIndices(row) {
  * "" = empty (roll digitally), NaN = invalid. A 0 means 10 on a d10 and 100 on a d100 ("00"),
  * as the physical dice read.
  */
-function parseFace(text, faces) {
+function parseFace(text, { min, max }) {
   if (text === "") return null;
   let value = Number(text);
-  if (value === 0 && (faces === 10 || faces === 100)) value = faces;
-  return Number.isInteger(value) && value >= 1 && value <= faces ? value : NaN;
+  if (value === 0 && readsZeroAsMax(min, max)) value = max;
+  return Number.isInteger(value) && value >= min && value <= max ? value : NaN;
 }
 
+const readsZeroAsMax = (min, max) => min === 1 && (max === 10 || max === 100);
+
 /** True once no further digit could make a valid face. §5 keyboard entry. */
-function isComplete(text, faces) {
+function isComplete(text, { min, max }) {
   if (!text) return false;
-  if (faces === 10) return true;
-  if (faces === 100) return text.length >= 2;
-  return Number(text) * 10 > faces || text.length >= String(faces).length;
+  if (readsZeroAsMax(min, max)) return text.length >= String(max).length - 1;
+  return Number(text) * 10 > max || text.length >= String(max).length;
 }
 
 let instance = null;

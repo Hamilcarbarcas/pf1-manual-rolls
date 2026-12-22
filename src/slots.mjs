@@ -12,7 +12,7 @@
  * so it reuses the faces instead of prompting again.
  */
 
-import { collectDice, dieIcon, keepOf } from "./decide.mjs";
+import { collectDice, diceRow } from "./decide.mjs";
 
 export class Batch {
   /** @type {Map<string, object>} termKey → slot recorded by the preview */
@@ -40,14 +40,9 @@ export class Batch {
         ref,
         label: labelOf(term),
         kind: ctx.kind,
-        faces: term.faces,
-        denomination: `d${term.faces}`,
-        icon: dieIcon(term),
-        count: Math.abs(term.number),
-        keep: keepOf(term),
+        ...diceRow(term),
         attackKey: ctx.attackKey,
         conditional: /:(confirm|critDamage):/.test(ref),
-        randomFace: () => term.randomFace(),
       });
     }
 

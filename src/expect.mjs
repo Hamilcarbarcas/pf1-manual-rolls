@@ -3,14 +3,14 @@
  * DESIGN.md §6.3.
  *
  * Callers describe the rolls (`expect`); initiative builds its own description from the
- * combatants once its dialog has run. Each Roll made inside then claims one expected roll, by
+ * combatants. Each Roll made inside then claims one expected roll, by
  * who is rolling when it can tell, else by dice in order, and takes that roll's faces.
  */
 
 import { MODULE_ID } from "./const.mjs";
-import { collectDice, dieIcon, isManual, keepOf } from "./decide.mjs";
+import { collectDice, diceRow, isManual } from "./decide.mjs";
 import { isEnabled, isPermitted } from "./settings.mjs";
-import { stampRoll, withContext } from "./context.mjs";
+import { initiativeCalls, withContext } from "./context.mjs";
 import { promptWindow } from "./prompt-window.mjs";
 import { Batch } from "./slots.mjs";
 
@@ -28,23 +28,17 @@ export class Expectation {
   /**
    * @param {object} options
    * @param {string} options.title
-   * @param {boolean|(() => boolean|undefined)} [options.choice]  Per-call manual choice, or a
-   *   getter for one decided later (initiative's dialog); the global toggle when undefined.
+   * @param {boolean} [options.choice]  Per-call manual choice; the global toggle when undefined.
    * @param {() => ExpectedRoll[]} options.build  Called once, at the first prompt.
    */
   constructor({ title, choice, build }) {
     this.title = title;
     this.groupKey = foundry.utils.randomID();
     this.batch = new Batch();
-    this.#choice = choice;
+    this.choice = choice;
     this.#build = build;
   }
 
-  get choice() {
-    return typeof this.#choice === "function" ? this.#choice() : this.#choice;
-  }
-
-  #choice;
   #build;
   #ready = null;
 
@@ -93,13 +87,8 @@ export class Expectation {
           ref: `${spec.key}:d${term.faces}:${k}`,
           label: terms.length > 1 && (term.flavor || k > 0) ? `${spec.label}: ${term.flavor || term.expression}` : spec.label,
           kind: spec.kind ?? "other",
-          faces: term.faces,
-          denomination: `d${term.faces}`,
-          icon: dieIcon(term),
-          count: Math.abs(term.number),
-          keep: keepOf(term),
+          ...diceRow(term),
           conditional: null,
-          randomFace: () => term.randomFace(),
         });
       }
     }
@@ -139,72 +128,44 @@ export async function expect(rolls, fn, { title, choice } = {}) {
   return withContext({ expectation, groupKey: expectation.groupKey, title: expectation.title, choice }, fn);
 }
 
-/** Open `rollInitiative` calls, innermost last. */
-const initiativeCalls = [];
-
-export const currentInitiativeCall = () => initiativeCalls.at(-1) ?? null;
-
-/**
- * Initiative: the expected rolls of one `rollInitiative` call, built from its ids and the
- * formula arguments the first `getInitiativeRoll` saw (the dialog has run by then).
- */
-export function initiativeExpectation(combat, call) {
+/** The d20s of one `rollInitiative` call: one per combatant this user rolls a check for. */
+export function initiativeExpectation(combat, ids) {
   return new Expectation({
-    title: game.i18n.localize("PF1.Initiative"),
-    choice: () => call.choice,
-    build: () => {
-      const { formula = null, d20 = null, bonus = null } = call.args ?? {};
-      return call.ids
+    title: game.i18n.localize("PF1.Initiative.Label"),
+    build: () =>
+      ids
         .map((id) => combat.combatants.get(id))
-        .filter((c) => c?.isOwner)
-        .map((c) => {
-          const data = c.actor?.getRollData() ?? {};
-          let f = formula || c._getInitiativeFormula(d20);
-          if (bonus) {
-            data.bonus = bonus;
-            f += " + @bonus";
-          }
-          return { key: `init:${c.id}`, label: c.name, kind: "initiative", formula: f, data, match: { combatant: c.id } };
-        });
-    },
+        .filter((c) => c?.isOwner && c.actor && c.actor.getInitiativeOptions().check !== false)
+        .map((c) => ({
+          key: `init:${c.id}`,
+          label: c.name,
+          kind: "initiative",
+          formula: pf1.dice.D20RollPF.STANDARD_ROLL,
+          match: { combatant: c.id },
+        })),
   });
 }
 
+/**
+ * One prompt for every combatant, when PF1's dialogs are skipped. With them on, PF1 shows one per
+ * combatant, and each roll asks after its own.
+ */
 export function registerInitiative() {
   libWrapper.register(
     MODULE_ID,
     "pf1.documents.CombatPF.prototype.rollInitiative",
-    async function (wrapped, ...args) {
-      const ids = Array.isArray(args[0]) ? args[0] : [args[0]];
-      const call = { ids, args: null, choice: undefined };
-      call.expectation = initiativeExpectation(this, call);
-      initiativeCalls.push(call);
-      try {
-        return await wrapped(...args);
-      } finally {
-        initiativeCalls.splice(initiativeCalls.indexOf(call), 1);
-      }
-    },
-    "WRAPPER"
-  );
+    async function (wrapped, ids, options = {}, ...args) {
+      const skipped =
+        options.skipDialog ?? pf1.utils.internal.getSkipDialog("skipRollDialogs", options.event?.shiftKey);
+      if (!skipped) return wrapped(ids, options, ...args);
 
-  libWrapper.register(
-    MODULE_ID,
-    "pf1.documents.CombatantPF.prototype.getInitiativeRoll",
-    function (wrapped, ...args) {
-      const roll = wrapped(...args);
-      const call = currentInitiativeCall();
-      if (call) call.args ??= { formula: args[0] ?? null, d20: args[1] ?? null, bonus: args[2] ?? null };
-      stampRoll(roll, {
-        kind: "initiative",
-        title: call ? call.expectation.title : this.name,
-        label: this.name,
-        choice: call?.choice,
-        groupKey: call?.expectation.groupKey,
-        expectation: call?.expectation,
-        match: { combatant: this.id },
-      });
-      return roll;
+      const expectation = initiativeExpectation(this, Array.isArray(ids) ? ids : [ids]);
+      initiativeCalls.push(expectation);
+      try {
+        return await wrapped(ids, options, ...args);
+      } finally {
+        initiativeCalls.splice(initiativeCalls.indexOf(expectation), 1);
+      }
     },
     "WRAPPER"
   );

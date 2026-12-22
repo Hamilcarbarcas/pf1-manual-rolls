@@ -41,6 +41,20 @@ export function confirmationDeferred() {
   }
 }
 
+/** The part of a prompt row that describes a term's dice. */
+export function diceRow(term) {
+  return {
+    faces: term.faces,
+    min: term.minResult,
+    max: term.maxResult,
+    denomination: `d${term.faces}`,
+    icon: dieIcon(term),
+    count: Math.abs(term.number),
+    keep: keepOf(term),
+    randomFace: () => term.randomFace(),
+  };
+}
+
 /** Keep/drop modifier as {mode: "high"|"low", n}, or null. `2d20kh`, `3d20kl1`, `4d6dl`. */
 export function keepOf(term) {
   for (const modifier of term.modifiers ?? []) {

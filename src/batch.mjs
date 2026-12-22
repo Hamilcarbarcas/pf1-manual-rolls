@@ -2,9 +2,9 @@
  * Item-use batches: every die an action needs, asked for in one prompt before PF1 rolls.
  * DESIGN.md §6.2, §11.5.
  *
- * A preview pass runs the attack generation on a copy of the action's shared data, with the
- * resolver in preview mode recording each manual term as a slot. The prompt fills the slots, then
- * the real pass runs and each Roll takes its faces by slot key.
+ * A preview pass runs the attack generation with the action's changeable data swapped for copies and
+ * the resolver in preview mode, recording each manual term as a slot. The prompt fills the slots,
+ * then the real pass runs and each Roll takes its faces by slot key.
  *
  * One session can cover several actions (pf1-sequential-attacks' Roll All on a two-weapon
  * routine): each previews and runs under its own prefix, so their slot keys never collide.
@@ -39,15 +39,16 @@ export class AttackSession {
       groupKey: this.groupKey,
       batch: this.batch,
       slotPrefix: prefix,
+      attackCounter: { next: 0 },
     };
   }
 
   /**
-   * Record the dice `build` rolls for one action, run against a copy of it.
+   * Record the dice `build` rolls for one action, run on copies of its data.
    * A failed preview only costs that action its rows: its rolls prompt as follow-ups.
    * @param {string} prefix  Unique per action within the session ("" for a lone action).
    * @param {ActionUse} actionUse
-   * @param {(use: ActionUse) => Promise<void>} build  Attack generation, given the copy.
+   * @param {(use: ActionUse) => Promise<void>} build  Attack generation.
    */
   async preview(prefix, actionUse, build) {
     if (!AttackSession.isManual(actionUse)) {
@@ -57,7 +58,9 @@ export class AttackSession {
     count("preview");
     this.title ??= actorTitle(actionUse);
     try {
-      await withContext({ ...this.#context(prefix, actionUse), preview: true }, () => build(copyActionUse(actionUse)));
+      await withContext({ ...this.#context(prefix, actionUse), preview: true }, () =>
+        withPreviewData(actionUse, () => build(actionUse))
+      );
     } catch (err) {
       noteError("preview", err);
       console.error(`${MODULE_ID} | previewing the action's dice failed; prompting per roll:`, err);
@@ -92,7 +95,7 @@ export function attackSession(options) {
 export function registerBatches() {
   libWrapper.register(
     MODULE_ID,
-    "pf1.actionUse.ActionUse.prototype.generateChatAttacks",
+    "pf1.components.ActionUse.prototype.generateChatAttacks",
     async function (wrapped, ...args) {
       count("generateChatAttacks");
       const session = new AttackSession();
@@ -106,29 +109,35 @@ export function registerBatches() {
 
 /** PF1's own attack loop, as `generateChatAttacks` picks it. */
 function generate(use) {
-  if (use.shared.action.hasAttack) return use.addAttacks();
-  if (use.shared.action.hasDamage) return use.addDamage();
+  if (use.action.hasAttack) return use.addAttacks();
+  if (use.action.hasDamage) return use.addDamage();
 }
 
 /**
- * A copy of an ActionUse whose shared data, rollData and attack list are copies: writes from PF1
- * and other modules' wrappers during a preview land on them.
+ * Runs `fn` with the action's rollData, attack list and bonus parts swapped for copies, then puts
+ * the originals back: writes from PF1 and other modules' wrappers during a preview are discarded.
+ * PF1 awaits this step, so nothing else uses the action meanwhile.
  */
-export function copyActionUse(actionUse) {
-  const shared = actionUse.shared;
-  const rollData = foundry.utils.deepClone(shared.rollData);
-  rollData[PREVIEW_FLAG] = true;
-  const copy = Object.assign(Object.create(Object.getPrototypeOf(shared)), shared, {
-    rollData,
+export async function withPreviewData({ shared }, fn) {
+  const { rollData, attacks, chatAttacks, attackBonus, damageBonus, conditionalPartsCommon, conditionalParts } = shared;
+  const saved = { rollData, attacks, chatAttacks, attackBonus, damageBonus, conditionalPartsCommon, conditionalParts };
+  Object.assign(shared, {
+    rollData: { ...foundry.utils.deepClone(rollData), [PREVIEW_FLAG]: true },
+    attacks: attacks.map(copyAttack),
     chatAttacks: [],
-    attacks: (shared.attacks ?? []).map(copyAttack),
+    attackBonus: [...attackBonus],
+    damageBonus: [...damageBonus],
+    conditionalPartsCommon: foundry.utils.deepClone(conditionalPartsCommon),
   });
-  // `shared` is a non-writable own property on ActionUse, so it is shadowed by definition.
-  return Object.create(actionUse, { shared: { value: copy } });
+  try {
+    return await fn();
+  } finally {
+    Object.assign(shared, saved);
+  }
 }
 
 /** A shallow copy of one attack entry, keeping its class. */
-export function copyAttack(atk) {
+function copyAttack(atk) {
   return Object.assign(Object.create(Object.getPrototypeOf(atk)), atk);
 }
 
